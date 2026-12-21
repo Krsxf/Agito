@@ -12,4 +12,7 @@ public interface RecommendService {
 
     /** 手动触发全量重算（后台紧急通道，30 分钟内完成） */
     void recalculate();
+
+    /** 行为写库后淘汰单个用户的推荐缓存，保证画像/冷启动状态及时生效 */
+    void evictUser(Long uid);
 }

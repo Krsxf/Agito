@@ -43,7 +43,7 @@
         <platform-jump :anime-id="d.id" :platforms="d.platforms" @feedback="feedback" />
 
         <div class="action-row">
-          <rating-star v-if="store.isLogin" @rated="rate" class="rate-box" />
+          <rating-star v-if="store.isLogin" v-model="myRating" @rated="rate" class="rate-box" />
           <button class="btn btn-primary" @click="doFollow">{{ followed ? '✓ 追番中' : '+ 加入追番' }}</button>
           <button class="btn btn-ghost" @click="addCatchup">＋ 加入补番清单</button>
           <button class="btn btn-ghost" @click="doFavorite">{{ faved ? '★ 已收藏' : '☆ 收藏' }}</button>
@@ -62,9 +62,14 @@
     <div class="card">
       <div class="card-title"><span>🎯 同类型推荐</span></div>
       <div class="anime-grid">
-        <anime-card v-for="a in similar" :key="a.id" :anime="a" @click="go" @jump="go" />
+        <anime-card v-for="a in similar" :key="a.id" :anime="a" :followed="followedIds.includes(a.id)"
+                    @click="go" @jump="watchCard" @follow="followOther" />
       </div>
     </div>
+  </div>
+  <div v-else class="card empty-state">
+    <p>{{ loading ? '加载中…' : '番剧不存在或已下架' }}</p>
+    <button v-if="!loading" class="btn btn-primary btn-mini" @click="router.push('/center')">返回番剧中心</button>
   </div>
 </template>
 
@@ -77,6 +82,7 @@ import { useUserStore } from '../stores/user'
 import AnimeCard from '../components/AnimeCard.vue'
 import RatingStar from '../components/RatingStar.vue'
 import PlatformJump from '../components/PlatformJump.vue'
+import { jumpToWatch } from '../utils/jump'
 
 const route = useRoute()
 const router = useRouter()
@@ -86,6 +92,9 @@ const d = ref(null)
 const followed = ref(false)
 const faved = ref(false)
 const similar = ref([])
+const loading = ref(true)
+const myRating = ref(0)
+const followedIds = ref([])
 
 const coverStyle = computed(() => {
   const p = [['#6C5CE7', '#FD79A8'], ['#74B9FF', '#6C5CE7']][(d.value?.id || 0) % 2]
@@ -99,19 +108,32 @@ const trend = computed(() => {
 })
 
 const go = id => router.push(`/anime/${id}`)
+const watchCard = id => jumpToWatch(id)
 const fmtNum = n => n == null ? '-' : n >= 1e8 ? (n / 1e8).toFixed(1) + '亿' : n >= 1e4 ? (n / 1e4).toFixed(0) + '万' : String(n)
 
 async function load() {
+  loading.value = true
+  d.value = null
+  followed.value = false
+  faved.value = false
+  similar.value = []
+  followedIds.value = []
+  myRating.value = 0
   const res = await api.animeDetail(route.params.id).catch(() => null)
-  if (res?.data) d.value = res.data
+  loading.value = false
+  if (!res?.data) return
+  d.value = res.data
   if (store.isLogin) {
-    const [fl, fv, sm] = await Promise.all([
+    const [fl, fv, sm, rt] = await Promise.all([
       api.myFollows().catch(() => null),
       api.myFavorites().catch(() => null),
-      api.animeList({ tag: d.value?.tags?.[0], pageSize: 6 }).catch(() => null)
+      api.animeList({ tag: d.value?.tags?.[0], pageSize: 6 }).catch(() => null),
+      api.myRatings().catch(() => null)
     ])
     followed.value = !!fl?.data?.list?.some(f => f.animeId === d.value.id)
     faved.value = !!fv?.data?.list?.some(f => f.animeId === d.value.id)
+    followedIds.value = (fl?.data?.list || []).map(f => f.animeId)
+    myRating.value = Number((rt?.data?.list || []).find(r => r.animeId === d.value.id)?.myScore || 0)
     similar.value = (sm?.data?.list || []).filter(a => a.id !== d.value.id).slice(0, 5)
   } else if (d.value?.tags?.length) {
     const sm = await api.animeList({ tag: d.value.tags[0], pageSize: 6 }).catch(() => null)
@@ -120,30 +142,52 @@ async function load() {
 }
 
 async function rate(score) {
-  await api.rate(d.value.id, score).catch(() => null)
+  const previous = myRating.value
+  const res = await api.rate(d.value.id, score).catch(() => null)
+  if (!res) { myRating.value = previous; return }
   ElMessage.success('评分成功，推荐将更新')
+  await load()
 }
 
 async function doFollow() {
-  if (!store.isLogin) return router.push('/login')
-  await api.follow(d.value.id).catch(() => null)
+  if (!store.isLogin) return goLogin()
+  const res = await api.follow(d.value.id).catch(() => null)
+  if (!res) return
   followed.value = true
+  if (!followedIds.value.includes(d.value.id)) followedIds.value.push(d.value.id)
   ElMessage.success('已加入追番，可在追番管理维护进度')
 }
 
+async function followOther(id) {
+  if (!store.isLogin) return goLogin()
+  const res = await api.follow(id).catch(() => null)
+  if (!res) return
+  if (!followedIds.value.includes(id)) followedIds.value.push(id)
+  if (d.value?.id === id) followed.value = true
+  ElMessage.success('已加入追番')
+}
+
 async function addCatchup() {
-  if (!store.isLogin) return router.push('/login')
-  await api.addCatchup(d.value.id).catch(() => null)
+  if (!store.isLogin) return goLogin()
+  const res = await api.addCatchup(d.value.id).catch(() => null)
+  if (!res) return
   ElMessage.success('已加入补番清单')
 }
 
 async function doFavorite() {
-  if (!store.isLogin) return router.push('/login')
-  faved.value ? await api.favorite(d.value.id, false) : await api.favorite(d.value.id, true)
+  if (!store.isLogin) return goLogin()
+  const target = !faved.value
+  const res = await api.favorite(d.value.id, target).catch(() => null)
+  if (!res) return
   faved.value = !faved.value
+  ElMessage.success(target ? '已收藏' : '已取消收藏')
 }
 
-function feedback() { ElMessage.info('已反馈管理员，将尽快修复链接') }
+function goLogin() {
+  router.push({ path: '/login', query: { redirect: route.fullPath } })
+}
+
+function feedback() { ElMessage.info('请留意平台名称，管理员可据此在后台巡检并修复失效链接') }
 
 onMounted(load)
 watch(() => route.params.id, () => { if (route.name === 'detail') load() })

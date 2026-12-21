@@ -10,6 +10,9 @@ public interface AdminService {
     /** 后台番剧管理：分页查询（状态筛选） */
     Map<String, Object> pageAnimes(long pageNum, long pageSize, Integer state, String keyword);
 
+    /** 后台编辑回显：可读取待审核/已下架番剧的完整字段与平台链接 */
+    Map<String, Object> getAnime(Long id);
+
     /** 新增 / 编辑番剧（弹出表单） */
     void saveAnime(Anime anime);
 
@@ -23,7 +26,7 @@ public interface AdminService {
     void changeState(Long animeId, int state);
 
     /** 修复失效链接 */
-    void fixPlatform(Long platformId, String newUrl);
+    void fixPlatform(Long platformId, String newUrl, String platformName);
 
     /** 人工审核队列：待审核列表 / 通过（可编辑作品信息与链接）/ 驳回 */
     Map<String, Object> reviewList();

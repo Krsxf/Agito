@@ -1,6 +1,7 @@
 package com.agito.anime.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -35,6 +36,9 @@ public class Anime {
     private java.math.BigDecimal totalScore;
     private java.math.BigDecimal heatScore;
     private Integer state;
+    /** 展示用主类型标签（关联 anime_tag 计算，不落库） */
+    @TableField(exist = false)
+    private String tag;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

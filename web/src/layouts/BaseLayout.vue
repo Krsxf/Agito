@@ -5,7 +5,7 @@
       <router-link to="/home" class="brand">
         <span class="brand-logo">番</span>追番助手
       </router-link>
-      <search-bar class="nav-search" @select="goDetail" />
+      <search-bar class="nav-search" @select="goDetail" @search="search" />
       <div class="nav-right">
         <router-link v-if="store.isLogin" to="/user" class="nav-bell" title="更新提醒">
           🔔<span v-if="store.unreadCount > 0" class="dot">{{ store.unreadCount > 99 ? '99+' : store.unreadCount }}</span>
@@ -72,6 +72,7 @@ const menus = computed(() => {
 const isActive = p => route.path === p || (p === '/home' && route.path === '/')
 
 const goDetail = id => router.push(`/anime/${id}`)
+const search = keyword => router.push({ path: '/center', query: { keyword } })
 
 async function logout() {
   await api.logout().catch(() => null)

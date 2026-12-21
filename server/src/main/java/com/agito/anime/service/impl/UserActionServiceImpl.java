@@ -5,14 +5,17 @@ import com.agito.anime.common.BizException;
 import com.agito.anime.dto.SuggestDTO;
 import com.agito.anime.entity.*;
 import com.agito.anime.mapper.*;
+import com.agito.anime.service.RecommendService;
 import com.agito.anime.service.SysLogService;
 import com.agito.anime.service.UserActionService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -25,10 +28,13 @@ public class UserActionServiceImpl implements UserActionService {
     private final FavoriteMapper favoriteMapper;
     private final FollowMapper followMapper;
     private final CatchupMapper catchupMapper;
+    private final AnimeScoreMapper animeScoreMapper;
     private final AnimeMapper animeMapper;
     private final UserMapper userMapper;
     private final NotificationMapper notificationMapper;
     private final SysLogService sysLogService;
+    private final RecommendService recommendService;
+    private final JdbcTemplate jdbcTemplate;
 
     private long uid() {
         return StpUtil.getLoginIdAsLong();
@@ -39,6 +45,9 @@ public class UserActionServiceImpl implements UserActionService {
     public void rate(Long animeId, double score) {
         if (score < 1 || score > 10) {
             throw BizException.param("评分须在 1~10 之间");
+        }
+        if (BigDecimal.valueOf(score).stripTrailingZeros().scale() > 1) {
+            throw BizException.param("评分最多保留一位小数");
         }
         Anime anime = animeMapper.selectById(animeId);
         if (anime == null) throw BizException.notFound("番剧不存在");
@@ -58,12 +67,17 @@ public class UserActionServiceImpl implements UserActionService {
             exists.setScore(BigDecimal.valueOf(score));
             ratingMapper.updateById(exists);
         }
+        // 评分回流：聚合为用户均分写入 anime_score(SITE)，再按各来源置信度重算综合评分
+        refreshSiteScore(anime);
         animeMapper.updateById(anime);
+        recommendService.evictUser(uid());
         sysLogService.log(uid(), "OPER", "rate", "评分 " + anime.getTitle() + " → " + score + " 分");
     }
 
     @Override
+    @Transactional
     public void favorite(Long animeId, boolean on) {
+        if (animeMapper.selectById(animeId) == null) throw BizException.notFound("番剧不存在");
         LambdaQueryWrapper<Favorite> qw = new LambdaQueryWrapper<Favorite>()
                 .eq(Favorite::getUserId, uid()).eq(Favorite::getAnimeId, animeId);
         if (on) {
@@ -78,6 +92,7 @@ public class UserActionServiceImpl implements UserActionService {
         } else {
             favoriteMapper.delete(qw);
         }
+        recommendService.evictUser(uid());
     }
 
     @Override
@@ -101,6 +116,7 @@ public class UserActionServiceImpl implements UserActionService {
         anime.setFollowCount((anime.getFollowCount() == null ? 0 : anime.getFollowCount()) + 1);
         animeMapper.updateById(anime);
         bumpBehavior(1);
+        recommendService.evictUser(uid());
         sysLogService.log(uid(), "OPER", "follow", "追番 " + anime.getTitle());
     }
 
@@ -115,22 +131,33 @@ public class UserActionServiceImpl implements UserActionService {
         f.setCurrentEpisode(episode);
         f.setProgress(f.getTotalEpisode() == null || f.getTotalEpisode() == 0 ? 0
                 : (int) Math.round(100.0 * episode / f.getTotalEpisode()));
-        if (f.getTotalEpisode() != null && episode >= f.getTotalEpisode()) {
-            f.setFollowStatus(2);   // 已看完
-        }
-        f.setNextEpisodeTime(LocalDateTime.now().plusDays(7));
+        // 看到末集 → 已看完；回退进度后恢复为追番中
+        f.setFollowStatus(f.getTotalEpisode() != null && f.getTotalEpisode() > 0
+                && episode >= f.getTotalEpisode() ? 2 : 1);
         followMapper.updateById(f);
+        recommendService.evictUser(uid());
     }
 
     @Override
+    @Transactional
     public void unfollow(Long animeId) {
-        followMapper.delete(new LambdaQueryWrapper<Follow>()
+        Follow f = followMapper.selectOne(new LambdaQueryWrapper<Follow>()
                 .eq(Follow::getUserId, uid()).eq(Follow::getAnimeId, animeId));
+        if (f == null) return;
+        followMapper.deleteById(f.getId());
+        Anime anime = animeMapper.selectById(animeId);
+        if (anime != null && anime.getFollowCount() != null && anime.getFollowCount() > 0) {
+            anime.setFollowCount(anime.getFollowCount() - 1);
+            animeMapper.updateById(anime);
+        }
+        recommendService.evictUser(uid());
         sysLogService.log(uid(), "OPER", "unfollow", "取消追番 animeId=" + animeId);
     }
 
     @Override
+    @Transactional
     public void addCatchup(Long animeId) {
+        if (animeMapper.selectById(animeId) == null) throw BizException.notFound("番剧不存在");
         if (catchupMapper.selectCount(new LambdaQueryWrapper<Catchup>()
                 .eq(Catchup::getUserId, uid()).eq(Catchup::getAnimeId, animeId)) > 0) {
             return;
@@ -143,6 +170,7 @@ public class UserActionServiceImpl implements UserActionService {
         c.setCatchupStatus(1);
         catchupMapper.insert(c);
         bumpBehavior(1);
+        recommendService.evictUser(uid());
         sysLogService.log(uid(), "OPER", "addCatchup", "加入补番清单 animeId=" + animeId);
     }
 
@@ -154,6 +182,7 @@ public class UserActionServiceImpl implements UserActionService {
         c.setCatchupStatus(dropped ? 3 : 2);
         c.setCompleteTime(dropped ? null : LocalDateTime.now());
         catchupMapper.updateById(c);
+        recommendService.evictUser(uid());
         sysLogService.log(uid(), "OPER", "catchupDone",
                 (dropped ? "弃番" : "补番完成") + " animeId=" + animeId);
     }
@@ -178,9 +207,13 @@ public class UserActionServiceImpl implements UserActionService {
             m.put("totalEpisode", f.getTotalEpisode());
             m.put("currentEpisode", f.getCurrentEpisode());
             m.put("progress", f.getProgress());
+            m.put("followStatus", f.getFollowStatus());
             m.put("weekday", a.getWeekday());
             m.put("nextEpisodeTime", f.getNextEpisodeTime());
             m.put("score", a.getTotalScore());
+            m.put("coverUrl", a.getCoverUrl());
+            m.put("year", a.getYear());
+            m.put("region", a.getRegion());
             // NEW 角标：连载中且当前集数落后于最新集数（演示：episode_count 即最新集数）
             m.put("isNew", a.getAirStatus() == 1 && a.getEpisodeCount() != null
                     && f.getCurrentEpisode() != null && a.getEpisodeCount() > f.getCurrentEpisode());
@@ -206,7 +239,7 @@ public class UserActionServiceImpl implements UserActionService {
             if (c.getCatchupStatus() != 3) total++;
             if (c.getCatchupStatus() == 2) {
                 done++;
-                minutes += (a.getEpisodeCount() == null ? 0 : a.getEpisodeCount()) * 24L; // 演示估算
+                minutes += (a.getEpisodeCount() == null ? 0 : a.getEpisodeCount()) * durationMinutes(a);
             }
             if (c.getCatchupStatus() == 3) dropped++;
             Map<String, Object> m = new LinkedHashMap<>();
@@ -234,6 +267,7 @@ public class UserActionServiceImpl implements UserActionService {
     @Override
     @Transactional
     public void reorderCatchup(List<Long> orderedIds) {
+        if (orderedIds == null || orderedIds.isEmpty()) return;
         int prio = 10;
         for (Long animeId : orderedIds) {
             Catchup c = catchupMapper.selectOne(new LambdaQueryWrapper<Catchup>()
@@ -291,6 +325,59 @@ public class UserActionServiceImpl implements UserActionService {
             u.setBehaviorCount((u.getBehaviorCount() == null ? 0 : u.getBehaviorCount()) + delta);
             userMapper.updateById(u);
         }
+    }
+
+    /**
+     * 站内评分回流：rating 聚合 → anime_score(SITE) → 各来源按置信度重新加权 total_score。
+     * SITE 是用户行为来源，给固定置信度 0.30；外部三源置信度仍取库中配置值。
+     */
+    private void refreshSiteScore(Anime anime) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `rating` WHERE anime_id = ?", Integer.class, anime.getId());
+        BigDecimal avg = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(AVG(score), 0) FROM `rating` WHERE anime_id = ?", BigDecimal.class, anime.getId());
+        int siteCount = count == null ? 0 : count;
+        BigDecimal siteAvg = (avg == null ? BigDecimal.ZERO : avg).setScale(1, RoundingMode.HALF_UP);
+
+        AnimeScore site = animeScoreMapper.selectOne(new LambdaQueryWrapper<AnimeScore>()
+                .eq(AnimeScore::getAnimeId, anime.getId())
+                .eq(AnimeScore::getSourceName, "SITE")
+                .last("LIMIT 1"));
+        if (site == null) {
+            site = new AnimeScore();
+            site.setAnimeId(anime.getId());
+            site.setSourceName("SITE");
+            site.setScore(siteAvg);
+            site.setRatingCount(siteCount);
+            site.setConfidence(new BigDecimal("0.30"));
+            animeScoreMapper.insert(site);
+        } else {
+            site.setScore(siteAvg);
+            site.setRatingCount(siteCount);
+            animeScoreMapper.updateById(site);
+        }
+
+        List<AnimeScore> all = animeScoreMapper.selectList(new LambdaQueryWrapper<AnimeScore>()
+                .eq(AnimeScore::getAnimeId, anime.getId()));
+        BigDecimal weightedSum = BigDecimal.ZERO;
+        BigDecimal weightTotal = BigDecimal.ZERO;
+        for (AnimeScore s : all) {
+            if (s.getScore() == null) continue;
+            BigDecimal confidence = s.getConfidence() == null ? BigDecimal.ONE : s.getConfidence();
+            if (confidence.signum() <= 0) continue;
+            weightedSum = weightedSum.add(s.getScore().multiply(confidence));
+            weightTotal = weightTotal.add(confidence);
+        }
+        if (weightTotal.signum() > 0) {
+            anime.setTotalScore(weightedSum.divide(weightTotal, 1, RoundingMode.HALF_UP));
+        }
+    }
+
+    /** 从“24min”等时长文本解析分钟数，失败时回退 24 分钟。 */
+    private int durationMinutes(Anime anime) {
+        if (anime.getDuration() == null) return 24;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(anime.getDuration());
+        return m.find() ? Math.max(1, Integer.parseInt(m.group(1))) : 24;
     }
 
     // ---------------- 用户提交番剧补充建议（原案用户反馈闭环） ----------------

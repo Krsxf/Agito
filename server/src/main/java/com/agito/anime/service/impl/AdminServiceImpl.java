@@ -2,6 +2,7 @@ package com.agito.anime.service.impl;
 
 import com.agito.anime.common.BizException;
 import com.agito.anime.common.ErrorCode;
+import com.agito.anime.config.ComplianceProperties;
 import com.agito.anime.entity.*;
 import com.agito.anime.mapper.*;
 import com.agito.anime.service.AdminService;
@@ -48,6 +49,7 @@ public class AdminServiceImpl implements AdminService {
     private final JdbcTemplate jdbcTemplate;
     private final RecommendService recommendService;
     private final SysLogService sysLogService;
+    private final ComplianceProperties complianceProperties;
 
     @Override
     public Map<String, Object> pageAnimes(long pageNum, long pageSize, Integer state, String keyword) {
@@ -57,6 +59,11 @@ public class AdminServiceImpl implements AdminService {
                 .orderByDesc(Anime::getId);
         Page<Anime> page = animeMapper.selectPage(new Page<>(pageNum, pageSize), qw);
         List<Map<String, Object>> rows = new ArrayList<>();
+        List<Long> ids = page.getRecords().stream().map(Anime::getId).toList();
+        Map<Long, List<AnimePlatform>> platformsByAnime = ids.isEmpty() ? Map.of()
+                : platformMapper.selectList(new LambdaQueryWrapper<AnimePlatform>()
+                        .in(AnimePlatform::getAnimeId, ids))
+                .stream().collect(java.util.stream.Collectors.groupingBy(AnimePlatform::getAnimeId));
         for (Anime a : page.getRecords()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", a.getId());
@@ -68,8 +75,7 @@ public class AdminServiceImpl implements AdminService {
             m.put("state", a.getState());
             m.put("source", a.getSource());
             // 平台与失效链接数
-            List<AnimePlatform> ps = platformMapper.selectList(
-                    new LambdaQueryWrapper<AnimePlatform>().eq(AnimePlatform::getAnimeId, a.getId()));
+            List<AnimePlatform> ps = platformsByAnime.getOrDefault(a.getId(), List.of());
             List<String> names = new ArrayList<>();
             int invalid = 0;
             for (AnimePlatform p : ps) {
@@ -87,6 +93,45 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
+    public Map<String, Object> getAnime(Long id) {
+        Anime a = animeMapper.selectById(id);
+        if (a == null) throw BizException.notFound("番剧不存在");
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", a.getId());
+        m.put("title", a.getTitle());
+        m.put("alias", a.getAlias());
+        m.put("year", a.getYear());
+        m.put("region", a.getRegion());
+        m.put("coverUrl", a.getCoverUrl());
+        m.put("airStatus", a.getAirStatus());
+        m.put("state", a.getState());
+        m.put("episodeCount", a.getEpisodeCount());
+        m.put("duration", a.getDuration());
+        m.put("weekday", a.getWeekday());
+        m.put("studio", a.getStudio());
+        m.put("director", a.getDirector());
+        m.put("voiceActor", a.getVoiceActor());
+        m.put("description", a.getDescription());
+        m.put("totalScore", a.getTotalScore());
+        List<Map<String, Object>> ps = platformMapper.selectList(new LambdaQueryWrapper<AnimePlatform>()
+                        .eq(AnimePlatform::getAnimeId, id).orderByDesc(AnimePlatform::getWeight))
+                .stream().map(p -> {
+                    Map<String, Object> pm = new LinkedHashMap<>();
+                    pm.put("id", p.getId());
+                    pm.put("platformName", p.getPlatformName());
+                    pm.put("url", p.getUrl());
+                    pm.put("weight", p.getWeight());
+                    pm.put("isPaid", p.getIsPaid());
+                    pm.put("regionLimit", p.getRegionLimit());
+                    pm.put("linkStatus", p.getLinkStatus());
+                    pm.put("checkTime", p.getCheckTime());
+                    return pm;
+                }).toList();
+        m.put("platforms", ps);
+        return m;
+    }
+
+    @Override
     public void saveAnime(Anime anime) {
         if (anime.getId() == null) {
             anime.setCreateTime(LocalDateTime.now());
@@ -100,13 +145,18 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public void addPlatform(Long animeId, String platformName, String url) {
+        if (animeId == null || animeMapper.selectById(animeId) == null) {
+            throw BizException.notFound("番剧不存在，请先保存番剧信息");
+        }
         if (platformName == null || platformName.isBlank()) throw BizException.param("平台名称不能为空");
         if (url == null || url.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) {
             throw BizException.param("链接须以 http(s):// 开头");
         }
+        String normalizedName = platformName.trim();
+        requireWhitelisted(normalizedName);
         AnimePlatform p = new AnimePlatform();
         p.setAnimeId(animeId);
-        p.setPlatformName(platformName.trim());
+        p.setPlatformName(normalizedName);
         p.setUrl(url.trim());
         p.setWeight(50);
         p.setIsPaid(0);
@@ -175,14 +225,24 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
-    public void fixPlatform(Long platformId, String newUrl) {
+    public void fixPlatform(Long platformId, String newUrl, String platformName) {
         AnimePlatform p = platformMapper.selectById(platformId);
         if (p == null) throw BizException.notFound("平台链接不存在");
-        p.setUrl(newUrl);
+        if (newUrl == null || newUrl.isBlank()
+                || !(newUrl.startsWith("http://") || newUrl.startsWith("https://"))) {
+            throw BizException.param("链接须以 http(s):// 开头");
+        }
+        if (platformName != null && !platformName.isBlank()) {
+            String normalizedName = platformName.trim();
+            requireWhitelisted(normalizedName);
+            p.setPlatformName(normalizedName);
+        }
+        p.setUrl(newUrl.trim());
         p.setLinkStatus(1);
         p.setCheckTime(LocalDateTime.now());
         platformMapper.updateById(p);
-        sysLogService.log(null, "OPER", "fixPlatform", "修复链接 id=" + platformId + " → " + newUrl);
+        sysLogService.log(null, "OPER", "fixPlatform",
+                "修复链接 id=" + platformId + " name=" + p.getPlatformName() + " → " + newUrl);
     }
 
     @Override
@@ -263,10 +323,16 @@ public class AdminServiceImpl implements AdminService {
         String pUrl = str(edited != null && edited.containsKey("platformUrl") ? edited.get("platformUrl") : r.getPlatformUrl());
         String pName = str(edited != null && edited.containsKey("platformName") ? edited.get("platformName") : r.getPlatformName());
         if (pUrl != null && !pUrl.isBlank()) {
+            pUrl = pUrl.trim();
+            String finalPlatformName = pName == null || pName.isBlank() ? "待确认" : pName.trim();
+            if (!finalPlatformName.equals("待确认")) requireWhitelisted(finalPlatformName);
+            if (!(pUrl.startsWith("http://") || pUrl.startsWith("https://"))) {
+                throw BizException.param("观看链接须以 http(s):// 开头");
+            }
             AnimePlatform p = new AnimePlatform();
             p.setAnimeId(a.getId());
-            p.setPlatformName(pName == null || pName.isBlank() ? "待确认" : pName);
-            p.setUrl(pUrl);
+            p.setPlatformName(finalPlatformName);
+            p.setUrl(pUrl.trim());
             p.setWeight(100);
             p.setIsPaid(0);
             p.setRegionLimit(0);
@@ -405,7 +471,17 @@ public class AdminServiceImpl implements AdminService {
     @Override
     public void saveRecConfig(Map<String, Object> params) {
         RecConfig cfg = recConfigMapper.selectById(1L);
-        if (cfg == null) cfg = new RecConfig();
+        boolean exists = cfg != null;
+        if (cfg == null) {
+            cfg = new RecConfig();
+            cfg.setWProfile(new BigDecimal("0.40"));
+            cfg.setWCf(new BigDecimal("0.30"));
+            cfg.setWHot(new BigDecimal("0.20"));
+            cfg.setWRandom(new BigDecimal("0.10"));
+            cfg.setHomeSize(10);
+            cfg.setCacheMinutes(30);
+            cfg.setColdThreshold(20);
+        }
         cfg.setId(1L);
         if (params.get("wProfile") != null) cfg.setWProfile(toBd(params.get("wProfile")));
         if (params.get("wCf") != null) cfg.setWCf(toBd(params.get("wCf")));
@@ -413,14 +489,29 @@ public class AdminServiceImpl implements AdminService {
         if (params.get("wRandom") != null) cfg.setWRandom(toBd(params.get("wRandom")));
         if (params.get("homeSize") != null) cfg.setHomeSize(toInt(params.get("homeSize")));
         if (params.get("cacheMinutes") != null) cfg.setCacheMinutes(toInt(params.get("cacheMinutes")));
+        if (params.get("coldThreshold") != null) cfg.setColdThreshold(toInt(params.get("coldThreshold")));
         if (cfg.getWProfile() != null && cfg.getWCf() != null && cfg.getWHot() != null && cfg.getWRandom() != null) {
+            for (BigDecimal w : List.of(cfg.getWProfile(), cfg.getWCf(), cfg.getWHot(), cfg.getWRandom())) {
+                if (w.signum() < 0 || w.compareTo(BigDecimal.ONE) > 0) {
+                    throw BizException.param("单个权重须在 0~1 之间");
+                }
+            }
             double sum = cfg.getWProfile().doubleValue() + cfg.getWCf().doubleValue()
                     + cfg.getWHot().doubleValue() + cfg.getWRandom().doubleValue();
             if (Math.abs(sum - 1.0) > 0.001) {
                 throw BizException.param("四因子权重之和须等于 1.0，当前为 " + sum);
             }
         }
-        if (cfg.getId() != null && recConfigMapper.selectById(1L) != null) {
+        if (cfg.getHomeSize() == null || cfg.getHomeSize() < 1 || cfg.getHomeSize() > 50) {
+            throw BizException.param("栏目候选数量须在 1~50 之间");
+        }
+        if (cfg.getCacheMinutes() == null || cfg.getCacheMinutes() < 1 || cfg.getCacheMinutes() > 1440) {
+            throw BizException.param("缓存周期须在 1~1440 分钟之间");
+        }
+        if (cfg.getColdThreshold() == null || cfg.getColdThreshold() < 1 || cfg.getColdThreshold() > 100) {
+            throw BizException.param("冷启动阈值须在 1~100 之间");
+        }
+        if (exists) {
             recConfigMapper.updateById(cfg);
         } else {
             recConfigMapper.insert(cfg);
@@ -535,6 +626,18 @@ public class AdminServiceImpl implements AdminService {
     }
 
     private Integer toInt(Object o) {
-        return Integer.parseInt(String.valueOf(o).replaceAll("\\D", ""));
+        try {
+            return new BigDecimal(String.valueOf(o).trim()).intValueExact();
+        } catch (Exception e) {
+            throw BizException.param("参数须为整数：" + o);
+        }
+    }
+
+    private void requireWhitelisted(String platformName) {
+        List<String> whitelist = complianceProperties.getPlatformWhitelist();
+        if (whitelist == null || !whitelist.contains(platformName)) {
+            throw BizException.param("平台名称不在正版观看平台白名单中，可选：" +
+                    (whitelist == null || whitelist.isEmpty() ? "未配置" : String.join("/", whitelist)));
+        }
     }
 }

@@ -3,6 +3,7 @@ package com.agito.anime.service.impl;
 import cn.dev33.satoken.stp.StpUtil;
 import com.agito.anime.common.BizException;
 import com.agito.anime.common.ErrorCode;
+import com.agito.anime.config.ComplianceProperties;
 import com.agito.anime.entity.AnimePlatform;
 import com.agito.anime.entity.JumpLog;
 import com.agito.anime.mapper.AnimePlatformMapper;
@@ -12,8 +13,8 @@ import com.agito.anime.service.SysLogService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -35,9 +36,7 @@ public class JumpServiceImpl implements JumpService {
     private final AnimePlatformMapper platformMapper;
     private final JumpLogMapper jumpLogMapper;
     private final SysLogService sysLogService;
-
-    @Value("${anime.compliance.platform-whitelist:}")
-    private List<String> platformWhitelist;
+    private final ComplianceProperties complianceProperties;
 
     @Override
     public Map<String, Object> jump(Long animeId, String platformName) {
@@ -52,10 +51,16 @@ public class JumpServiceImpl implements JumpService {
         if (p.getLinkStatus() != null && p.getLinkStatus() == 0) {
             throw BizException.linkInvalid("链接已失效，正在等待管理员修复");
         }
-        // 平台白名单（合规边界：只跳转正版平台）
-        if (platformWhitelist != null && !platformWhitelist.isEmpty()
-                && !platformWhitelist.contains(platformName)) {
+        // 平台白名单（合规边界：只跳转正版平台；配置缺失时拒绝，不能静默放行）
+        List<String> whitelist = complianceProperties.getPlatformWhitelist();
+        if (whitelist == null || whitelist.isEmpty() || !whitelist.contains(platformName)) {
             throw new BizException(ErrorCode.PARAM_INVALID, "平台不在白名单内，拒绝跳转");
+        }
+        // 只允许浏览器外链到 http(s)，杜绝 javascript:/file: 等危险协议进入跳转日志与前端
+        if (!StringUtils.hasText(p.getUrl())
+                || !(p.getUrl().startsWith("https://") || p.getUrl().startsWith("http://"))) {
+            markInvalid(p, "链接协议非法");
+            throw BizException.linkInvalid("链接无效，已标记失效并等待管理员修复");
         }
 
         // 记录跳转日志（游客 uid 为空）
@@ -113,5 +118,12 @@ public class JumpServiceImpl implements JumpService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private void markInvalid(AnimePlatform p, String reason) {
+        p.setLinkStatus(0);
+        p.setCheckTime(LocalDateTime.now());
+        platformMapper.updateById(p);
+        log.warn("链接失效（{}）：animeId={} platform={}", reason, p.getAnimeId(), p.getPlatformName());
     }
 }

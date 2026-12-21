@@ -36,7 +36,7 @@ router.beforeEach((to, from, next) => {
   // 游客可浏览只读内容；写操作在页内引导登录（2.2 节容错原则）
   if (to.meta.admin) {
     const info = JSON.parse(localStorage.getItem('userInfo') || 'null')
-    if (!token || !info?.isAdmin) return next('/login')
+    if (!token || !info?.isAdmin) return next({ path: '/login', query: { redirect: to.fullPath } })
   }
   next()
 })

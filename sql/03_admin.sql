@@ -3,7 +3,7 @@
 USE anime_helper;
 
 INSERT INTO `user` (`username`, `password`, `nickname`, `status`, `behavior_count`)
-SELECT 'boss', '$2a$10$7EqJodLNqYMcdmbuIWXDAtU0QvV7jqHFB3xQKTFGHyXJgmI/aCAK', '管理员', 1, 99
+SELECT 'boss', '$2a$10$Ym6DmNapk9.0EkTO2LIOFOEXxX5cVMm6FhO5xHh8M28duYqPqMIz6', '管理员', 1, 99
 WHERE NOT EXISTS (SELECT 1 FROM `user` WHERE `username`='boss');
 
 INSERT INTO user_role (user_id, role_id)

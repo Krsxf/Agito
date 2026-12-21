@@ -26,12 +26,15 @@ public class AnimeController {
     @Operation(summary = "番剧列表：多维筛选 + 分页（游客可用）")
     @GetMapping("/list")
     public Result<Map<String, Object>> list(AnimeQueryDTO query) {
-        var page = animeService.list(query);
+        Long uid = StpUtil.isLogin() ? StpUtil.getLoginIdAsLong() : null;
+        var page = animeService.list(query, Boolean.TRUE.equals(query.getExcludeSeen()) ? uid : null);
         return Result.ok(Map.of(
                 "list", page.getRecords(),
                 "total", page.getTotal(),
                 "pageNum", page.getCurrent(),
-                "pageSize", page.getSize()));
+                "pageSize", page.getSize(),
+                "page", page.getCurrent(),
+                "size", page.getSize()));
     }
 
     @Operation(summary = "番剧详情：多源评分 + 平台外链 + 标签")

@@ -58,7 +58,6 @@ public class RecommendServiceImpl implements RecommendService {
 
         // ① 今日推荐：画像与行为综合得分 TopN（游客/无画像 → 热门榜 TopN）
         List<Anime> today = topByHeat(size);
-        vo.setToday(today.stream().map(this::toCard).collect(Collectors.toList()));
 
         // ② 猜你喜欢：冷启动 → 兴趣标签过滤 + 热门补偿；行为充足 → 简化协同过滤
         boolean cold = true;
@@ -77,7 +76,12 @@ public class RecommendServiceImpl implements RecommendService {
                 if (!exist.contains(a.getId())) guess.add(a);
             }
         }
-        vo.setGuess(guess.stream().map(this::toCard).collect(Collectors.toList()));
+        List<Long> cardIds = new ArrayList<>();
+        today.forEach(a -> cardIds.add(a.getId()));
+        guess.forEach(a -> cardIds.add(a.getId()));
+        Map<Long, String> cardTags = primaryTags(cardIds);
+        vo.setToday(today.stream().map(a -> toCard(a, cardTags.get(a.getId()))).collect(Collectors.toList()));
+        vo.setGuess(guess.stream().map(a -> toCard(a, cardTags.get(a.getId()))).collect(Collectors.toList()));
         vo.setColdStart(cold);
 
         // ③ 新番速递：当季/待上线新番
@@ -109,8 +113,10 @@ public class RecommendServiceImpl implements RecommendService {
                 Collections.shuffle(pool, random);
                 int n = Math.min(src.size(), pool.size());
                 List<HomeRecommendVO.Card> cards = new ArrayList<>();
+                Map<Long, String> tags = primaryTags(pool.subList(0, n).stream()
+                        .map(Anime::getId).collect(Collectors.toList()));
                 for (int i = 0; i < n; i++) {
-                    cards.add(toCard(pool.get(i)));
+                    cards.add(toCard(pool.get(i), tags.get(pool.get(i).getId())));
                 }
                 if ("guess".equals(column)) vo.setGuess(cards); else vo.setToday(cards);
             }
@@ -148,6 +154,11 @@ public class RecommendServiceImpl implements RecommendService {
         recConfigMapper.updateById(cfg);
         recCache.invalidateAll();
         log.info("推荐全量重算完成：{} 条，四因子权重 {}/{}/{}/{}", all.size(), wP, wC, wH, wR);
+    }
+
+    @Override
+    public void evictUser(Long uid) {
+        recCache.invalidate("home:" + (uid == null ? "guest" : uid));
     }
 
     // ---------------- 内部算法 ----------------
@@ -267,10 +278,25 @@ public class RecommendServiceImpl implements RecommendService {
         return cfg;
     }
 
-    private HomeRecommendVO.Card toCard(Anime a) {
+    /** 批量取首个类型标签，避免首页卡片逐条查询。 */
+    private Map<Long, String> primaryTags(Collection<Long> ids) {
+        Map<Long, String> result = new HashMap<>();
+        if (ids == null || ids.isEmpty()) return result;
+        List<com.agito.anime.entity.AnimeTag> tags = animeTagMapper.selectList(
+                new LambdaQueryWrapper<com.agito.anime.entity.AnimeTag>()
+                        .in(com.agito.anime.entity.AnimeTag::getAnimeId, ids)
+                        .orderByAsc(com.agito.anime.entity.AnimeTag::getId));
+        for (com.agito.anime.entity.AnimeTag t : tags) {
+            result.putIfAbsent(t.getAnimeId(), t.getTag());
+        }
+        return result;
+    }
+
+    private HomeRecommendVO.Card toCard(Anime a, String tag) {
         HomeRecommendVO.Card c = new HomeRecommendVO.Card();
         c.setId(a.getId());
         c.setTitle(a.getTitle());
+        c.setTag(tag);
         c.setScore(a.getTotalScore());
         c.setAirStatus(a.getAirStatus());
         c.setCoverUrl(a.getCoverUrl());

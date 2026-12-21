@@ -15,6 +15,7 @@ import com.agito.anime.service.AnimeService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -28,20 +29,39 @@ public class AnimeServiceImpl implements AnimeService {
     private final AnimeScoreMapper animeScoreMapper;
     private final AnimePlatformMapper animePlatformMapper;
     private final AnimeTagMapper animeTagMapper;
+    private final JdbcTemplate jdbcTemplate;
 
     @Override
     public Page<Anime> list(AnimeQueryDTO q) {
+        return list(q, null);
+    }
+
+    @Override
+    public Page<Anime> list(AnimeQueryDTO q, Long excludeForUid) {
+        long pageNum = q.getPageNum() == null || q.getPageNum() < 1 ? 1L : q.getPageNum();
+        long pageSize = q.getPageSize() == null ? 20L : Math.max(1L, Math.min(100L, q.getPageSize()));
+        q.setPageNum(pageNum);
+        q.setPageSize(pageSize);
+
         LambdaQueryWrapper<Anime> qw = new LambdaQueryWrapper<>();
         qw.eq(Anime::getState, 1);   // 只展示已上线数据
-        qw.like(q.getKeyword() != null && !q.getKeyword().isEmpty(),
-                        Anime::getTitle, q.getKeyword())
-                .or(q.getKeyword() != null && !q.getKeyword().isEmpty(),
-                        w -> w.like(Anime::getAlias, q.getKeyword()));
+        String keyword = q.getKeyword() == null ? null : q.getKeyword().trim();
+        if (keyword != null && !keyword.isEmpty()) {
+            // 括号内 OR 不能越过 state=1 这一全局约束
+            qw.and(w -> w.like(Anime::getTitle, keyword)
+                    .or().like(Anime::getAlias, keyword)
+                    .or().like(Anime::getStudio, keyword)
+                    .or().like(Anime::getVoiceActor, keyword));
+        }
         qw.eq(q.getRegion() != null && !q.getRegion().isEmpty(), Anime::getRegion, q.getRegion());
         qw.eq(q.getYear() != null, Anime::getYear, q.getYear());
         qw.eq(q.getAirStatus() != null, Anime::getAirStatus, q.getAirStatus());
         qw.ge(q.getYearFrom() != null, Anime::getYear, q.getYearFrom());
         qw.le(q.getYearTo() != null, Anime::getYear, q.getYearTo());
+        qw.ge(q.getScoreFrom() != null, Anime::getTotalScore, q.getScoreFrom());
+        qw.le(q.getScoreTo() != null, Anime::getTotalScore, q.getScoreTo());
+        qw.ge(q.getEpisodeFrom() != null, Anime::getEpisodeCount, q.getEpisodeFrom());
+        qw.le(q.getEpisodeTo() != null, Anime::getEpisodeCount, q.getEpisodeTo());
 
         // 标签筛选（先查 anime_tag 得到 id 集）
         if (q.getTag() != null && !q.getTag().isEmpty()) {
@@ -49,8 +69,18 @@ public class AnimeServiceImpl implements AnimeService {
                             new LambdaQueryWrapper<com.agito.anime.entity.AnimeTag>()
                                     .eq(com.agito.anime.entity.AnimeTag::getTag, q.getTag()))
                     .stream().map(com.agito.anime.entity.AnimeTag::getAnimeId).collect(Collectors.toSet());
-            if (ids.isEmpty()) return new Page<>(q.getPageNum(), q.getPageSize());
+            if (ids.isEmpty()) return new Page<>(pageNum, pageSize, 0);
             qw.in(Anime::getId, ids);
+        }
+
+        // 补番候选排除：已评分 / 追番状态=2 已看完 / 补番状态=2 已完成
+        if (excludeForUid != null) {
+            List<Long> seen = jdbcTemplate.queryForList(
+                    "SELECT anime_id FROM `rating` WHERE user_id = ? " +
+                    "UNION SELECT anime_id FROM follow WHERE user_id = ? AND follow_status = 2 " +
+                    "UNION SELECT anime_id FROM catchup WHERE user_id = ? AND catchup_status = 2",
+                    Long.class, excludeForUid, excludeForUid, excludeForUid);
+            if (!seen.isEmpty()) qw.notIn(Anime::getId, seen);
         }
 
         // 排序
@@ -58,7 +88,24 @@ public class AnimeServiceImpl implements AnimeService {
         else if ("year".equals(q.getSortBy())) qw.orderByDesc(Anime::getYear);
         else qw.orderByDesc(Anime::getHeatScore);
 
-        return animeMapper.selectPage(new Page<>(q.getPageNum(), q.getPageSize()), qw);
+        Page<Anime> page = animeMapper.selectPage(new Page<>(pageNum, pageSize), qw);
+        attachPrimaryTags(page.getRecords());
+        return page;
+    }
+
+    /** 批量查询本页番剧的首个类型标签，避免逐条查库。 */
+    private void attachPrimaryTags(List<Anime> records) {
+        if (records == null || records.isEmpty()) return;
+        List<Long> ids = records.stream().map(Anime::getId).collect(Collectors.toList());
+        List<com.agito.anime.entity.AnimeTag> tags = animeTagMapper.selectList(
+                new LambdaQueryWrapper<com.agito.anime.entity.AnimeTag>()
+                        .in(com.agito.anime.entity.AnimeTag::getAnimeId, ids)
+                        .orderByAsc(com.agito.anime.entity.AnimeTag::getId));
+        Map<Long, String> primary = new HashMap<>();
+        for (com.agito.anime.entity.AnimeTag t : tags) {
+            primary.putIfAbsent(t.getAnimeId(), t.getTag());
+        }
+        for (Anime a : records) a.setTag(primary.get(a.getId()));
     }
 
     @Override
@@ -106,6 +153,8 @@ public class AnimeServiceImpl implements AnimeService {
         total.setRatingCount(a.getRatingCount());
         board.add(total);
         for (AnimeScore s : scores) {
+            // SITE 是站内用户评分聚合，其影响已折入“综合加权”，不再作为第五张来源卡展示
+            if ("SITE".equalsIgnoreCase(s.getSourceName())) continue;
             AnimeDetailVO.ScoreItem item = new AnimeDetailVO.ScoreItem();
             item.setSourceName(s.getSourceName());
             item.setScore(s.getScore());

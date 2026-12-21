@@ -12,7 +12,7 @@
       </div>
       <div class="anime-grid">
         <anime-card v-for="a in data.today" :key="a.id" :anime="a" :followed="isFollowed(a.id)"
-                   @click="go" @jump="go" @follow="follow(a.id)" />
+                   @click="go" @jump="watchCard" @follow="follow(a.id)" />
       </div>
     </section>
 
@@ -23,7 +23,7 @@
       </div>
       <div class="anime-grid">
         <anime-card v-for="a in data.guess" :key="a.id" :anime="a" :followed="isFollowed(a.id)"
-                   @click="go" @jump="go" @follow="follow(a.id)" />
+                   @click="go" @jump="watchCard" @follow="follow(a.id)" />
       </div>
     </section>
 
@@ -56,6 +56,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { useUserStore } from '../stores/user'
 import AnimeCard from '../components/AnimeCard.vue'
+import { jumpToWatch } from '../utils/jump'
 
 const store = useUserStore()
 const router = useRouter()
@@ -69,6 +70,7 @@ const filteredNew = computed(() =>
 
 const isFollowed = id => follows.value.some(f => f.animeId === id)
 const go = id => router.push(`/anime/${id}`)
+const watchCard = id => jumpToWatch(id)
 
 async function load() {
   const res = await api.homeRecommend().catch(() => null)
@@ -81,13 +83,15 @@ async function load() {
 
 async function refresh(col) {
   const res = await api.refreshBatch(col).catch(() => null)
-  if (res?.data) data.value = { ...data.value, ...res.data }
+  if (!res?.data) return
+  data.value = { ...data.value, ...res.data }
   ElMessage.success('已换一批')
 }
 
 async function follow(id) {
   if (!store.isLogin) return notLogin()
-  await api.follow(id).catch(() => null)
+  const res = await api.follow(id).catch(() => null)
+  if (!res) return
   const f = await api.myFollows().catch(() => null)
   if (f?.data) follows.value = f.data.list || []
   store.fetchUnread()
@@ -96,7 +100,7 @@ async function follow(id) {
 
 function notLogin() {
   ElMessage.warning('游客可自由浏览，写操作请先登录')
-  router.push('/login')
+  router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
 }
 
 onMounted(load)

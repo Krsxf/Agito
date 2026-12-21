@@ -33,6 +33,15 @@
         {{ expanded ? '收起' : `展开全部 Top${list.length}（共 ${list.length} 条）` }}
       </p>
     </div>
+    <div v-if="weights.length" class="card metric-card">
+      <div class="card-title"><span>📏 综合热度指标说明</span></div>
+      <div class="metric-row">
+        <span v-for="w in weights" :key="w.name" class="metric-chip">
+          {{ w.name }} <b>{{ Math.round(w.value * 100) }}%</b>
+        </span>
+      </div>
+      <p class="metric-note">综合分按播放量、追番人数、评分人数、社交讨论量归一化加权；权重可在后台调整。</p>
+    </div>
   </div>
 </template>
 
@@ -54,6 +63,7 @@ const tabs = [
 const rankType = ref(1)
 const period = ref(3)
 const list = ref([])
+const weights = ref([])
 const expanded = ref(false)
 
 const shownList = ref([])
@@ -66,13 +76,20 @@ const fmt = n => n == null ? '-' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : Str
 
 async function load() {
   const res = await api.rankList(rankType.value, period.value).catch(() => null)
-  if (res?.data) list.value = res.data.list || []
+  if (res?.data) {
+    list.value = res.data.list || []
+    weights.value = Object.entries(res.data.weight || {}).map(([name, value]) => ({ name, value: Number(value) }))
+  }
   shownList.value = list.value.slice(0, 8)
 }
 
 async function follow(id) {
-  if (!store.isLogin) { ElMessage.warning('写操作请先登录'); return router.push('/login') }
-  await api.follow(id).catch(() => null)
+  if (!store.isLogin) {
+    ElMessage.warning('写操作请先登录')
+    return router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+  }
+  const res = await api.follow(id).catch(() => null)
+  if (!res) return
   ElMessage.success('已追番')
 }
 
@@ -99,6 +116,11 @@ onMounted(load)
 .r-score .num { font-size: 18px; font-weight: 800; color: #e67e22; }
 .r-score .label { font-size: 10px; color: var(--text-3); }
 .more-tip { text-align: center; padding: 12px; color: var(--primary); font-size: 13px; cursor: pointer; }
+.metric-card { margin-top: 16px; }
+.metric-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.metric-chip { padding: 7px 12px; border-radius: 18px; background: var(--primary-bg); color: var(--text-2); font-size: 13px; }
+.metric-chip b { color: var(--primary); }
+.metric-note { margin-top: 10px; font-size: 12px; color: var(--text-3); }
 </style>
 
 <script>

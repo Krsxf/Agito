@@ -6,6 +6,7 @@ import com.agito.anime.common.Result;
 import com.agito.anime.entity.Anime;
 import com.agito.anime.entity.Notification;
 import com.agito.anime.service.AdminService;
+import com.agito.anime.service.JumpService;
 import com.agito.anime.service.RecommendService;
 import com.agito.anime.service.SysLogService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -32,6 +33,7 @@ public class AdminController {
     private final com.agito.anime.mapper.NotificationMapper notificationMapper;
     private final com.agito.anime.mapper.RecConfigMapper recConfigMapper;
     private final RecommendService recommendService;
+    private final JumpService jumpService;
 
     @Operation(summary = "运营概览：番剧总量/注册用户/今日跳转/失效链接")
     @GetMapping("/overview")
@@ -47,6 +49,12 @@ public class AdminController {
             @RequestParam(required = false) Integer state,
             @RequestParam(required = false) String keyword) {
         return Result.ok(adminService.pageAnimes(pageNum, pageSize, state, keyword));
+    }
+
+    @Operation(summary = "后台番剧回显（待审核/已下架亦可编辑）")
+    @GetMapping("/anime/{id}")
+    public Result<Map<String, Object>> animeForEdit(@PathVariable Long id) {
+        return Result.ok(adminService.getAnime(id));
     }
 
     @Operation(summary = "新增/编辑番剧（管理员随时修改番剧信息）")
@@ -81,16 +89,18 @@ public class AdminController {
 
     @Operation(summary = "修复失效链接")
     @PostMapping("/platform/{platformId}/fix")
-    public Result<Void> fixPlatform(@PathVariable Long platformId, @RequestParam String url) {
-        adminService.fixPlatform(platformId, url);
+    public Result<Void> fixPlatform(@PathVariable Long platformId, @RequestParam String url,
+                                    @RequestParam(required = false) String platformName) {
+        adminService.fixPlatform(platformId, url, platformName);
         return Result.ok();
     }
 
     @Operation(summary = "批量校验链接有效性")
     @PostMapping("/platform/check")
-    public Result<Map<String, Object>> checkLinks(
-            com.agito.anime.service.JumpService jumpService) {
-        return Result.ok(Map.of("invalidCount", jumpService.checkLinks()));
+    public Result<Map<String, Object>> checkLinks() {
+        int invalid = jumpService.checkLinks();
+        // invalid 为详细设计 8.2.4 节字段，invalidCount 保留旧前端兼容
+        return Result.ok(Map.of("invalid", invalid, "invalidCount", invalid));
     }
 
     @Operation(summary = "人工审核队列")

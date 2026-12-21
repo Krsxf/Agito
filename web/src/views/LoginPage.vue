@@ -28,7 +28,7 @@
 
         <template v-else>
           <div class="field"><label>用户名</label><input v-model="regForm.username" placeholder="3~20 位字符"></div>
-          <div class="field"><label>密码</label><input v-model="regForm.password" type="password" placeholder="6~20 位"></div>
+          <div class="field"><label>密码</label><input v-model="regForm.password" type="password" placeholder="8~20 位"></div>
           <div class="field"><label>昵称（可选）</label><input v-model="regForm.nickname"></div>
           <div class="field">
             <label>兴趣标签 <span class="tip">(可多选，用于冷启动推荐)</span></label>
@@ -49,13 +49,18 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { useUserStore } from '../stores/user'
 
 const router = useRouter()
+const route = useRoute()
 const store = useUserStore()
+const redirectTarget = () => {
+  const r = route.query.redirect
+  return typeof r === 'string' && r.startsWith('/') && !r.startsWith('//') ? r : '/home'
+}
 
 const mode = ref('login')
 const loginForm = ref({ username: 'boss', password: 'admin123' })
@@ -81,21 +86,23 @@ async function doLogin() {
     // 登录成功 → 记录欢迎动画触发标记（BaseLayout 检测播放）
     sessionStorage.setItem('welcome', JSON.stringify({ name: store.userInfo?.nickname || store.userInfo?.username || '', isNew: false }))
     ElMessage.success('登录成功')
-    router.push('/home')
+    router.replace(redirectTarget())
   }
 }
 
 async function doRegister() {
   const f = regForm.value
   if (!f.username || !f.password) return ElMessage.warning('请填写用户名与密码')
-  if (f.username.length < 3 || f.password.length < 6) return ElMessage.warning('用户名≥3位，密码≥6位')
+  if (f.username.length < 3) return ElMessage.warning('用户名须为 3~20 位')
+  if (f.password.length < 8) return ElMessage.warning('密码须为 8~20 位')
+  if ((f.interestCodes?.length || 0) < 3) return ElMessage.warning('请至少选择 3 个兴趣标签，用于冷启动推荐')
   const res = await api.register(f).catch(() => null)
   if (res?.data?.token) {
     store.setToken(res.data.token)
     await store.fetchUserInfo().catch(() => null)
     sessionStorage.setItem('welcome', JSON.stringify({ name: store.userInfo?.nickname || store.userInfo?.username || '', isNew: true }))
     ElMessage.success('注册成功，已自动登录')
-    router.push('/home')
+    router.replace(redirectTarget())
   }
 }
 

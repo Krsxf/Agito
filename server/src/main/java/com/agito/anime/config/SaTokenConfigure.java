@@ -21,12 +21,15 @@ public class SaTokenConfigure implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/api/auth/login",
                         "/api/auth/register",
+                        "/api/auth/interests",
                         "/api/anime/list",
                         "/api/anime/detail/**",
                         "/api/anime/search",
+                        "/api/anime/refresh",
                         "/api/rank/list",
                         "/api/home/recommend",
-                        "/api/anime/hot-words"
+                        "/api/anime/hot-words",
+                        "/api/jump/**"
                 );
     }
 }

@@ -72,7 +72,10 @@ const calendarData = computed(() =>
   list.value.filter(f => f.followStatus === 1).map(f => ({ animeId: f.animeId, title: f.title, weekday: f.weekday })))
 
 async function load() {
-  if (!store.isLogin) { router.push('/login'); return }
+  if (!store.isLogin) {
+    router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+    return
+  }
   const res = await api.myFollows().catch(() => null)
   if (res?.data) {
     list.value = res.data.list || []
@@ -83,7 +86,8 @@ async function load() {
 
 async function confirm(episode) {
   if (episode == null || episode < 0) return ElMessage.warning('请输入有效集数')
-  await api.confirmProgress(confirmAnimeId.value, episode).catch(() => null)
+  const res = await api.confirmProgress(confirmAnimeId.value, episode).catch(() => null)
+  if (!res) return
   ElMessage.success('已记录：看到第 ' + episode + ' 集')
   load()
 }

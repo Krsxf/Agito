@@ -2,6 +2,7 @@ package com.agito.anime.common;
 
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.NotPermissionException;
+import cn.dev33.satoken.exception.NotRoleException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -25,6 +26,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NotPermissionException.class)
     public Result<Void> handleNoPermission(NotPermissionException e) {
+        return Result.fail(ErrorCode.NO_PERMISSION, "无权限执行该操作");
+    }
+
+    /** Sa-Token 的角色校验失败抛出 NotRoleException，与权限不足统一归为 2003。 */
+    @ExceptionHandler(NotRoleException.class)
+    public Result<Void> handleNoRole(NotRoleException e) {
         return Result.fail(ErrorCode.NO_PERMISSION, "无权限执行该操作");
     }
 

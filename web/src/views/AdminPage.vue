@@ -21,6 +21,9 @@
         <span class="pill" :class="{ on: stateFilter === 2 }" @click="stateFilter = 2; loadAnimes()">已下架</span>
         <input v-model="kw" class="kw-input" placeholder="番剧名称关键词" @keyup.enter="loadAnimes()">
         <button class="btn btn-primary btn-mini" @click="loadAnimes()">查询</button>
+        <button class="btn btn-ghost btn-mini" :disabled="checkingLinks" @click="checkLinks">
+          {{ checkingLinks ? '巡检中…' : '巡检失效链接' }}
+        </button>
         <button class="btn btn-accent btn-mini" @click="openAnimeEdit(null)">＋ 新增番剧</button>
       </div>
       <table class="table">
@@ -47,7 +50,7 @@
       <div class="pagination">
         <button :disabled="pageNum <= 1" @click="pageNum--; loadAnimes()">上一页</button>
         <button class="cur">{{ pageNum }}</button>
-        <button @click="pageNum++; loadAnimes()">下一页</button>
+        <button :disabled="pageNum * 10 >= total" @click="pageNum++; loadAnimes()">下一页</button>
       </div>
     </div>
 
@@ -188,6 +191,11 @@
         <span class="f-val">{{ cfg[f.key]?.toFixed(2) }}</span>
       </div>
       <p class="sum-tip">当前权重之和：{{ sum.toFixed(2) }}（须为 1.00）</p>
+      <div class="cfg-grid">
+        <label>每栏目数量 <input v-model.number="cfg.homeSize" type="number" min="1" max="50"></label>
+        <label>缓存周期（分钟） <input v-model.number="cfg.cacheMinutes" type="number" min="1" max="1440"></label>
+        <label>冷启动阈值（行为数） <input v-model.number="cfg.coldThreshold" type="number" min="1" max="100"></label>
+      </div>
       <div class="cfg-ops">
         <button class="btn btn-primary" :disabled="Math.abs(sum - 1) > 0.01" @click="saveCfg">保存参数</button>
         <button class="btn btn-accent" @click="recalc">手动触发全量重算</button>
@@ -209,12 +217,17 @@ const overview = ref({})
 const animes = ref([])
 const reviews = ref([])
 const pageNum = ref(1)
+const total = ref(0)
 const stateFilter = ref(null)
 const kw = ref('')
 const fileRef = ref()
 const importResult = ref(null)
+const checkingLinks = ref(false)
 
-const cfg = reactive({ wProfile: 0.4, wCf: 0.3, wHot: 0.2, wRandom: 0.1, lastRecalc: null })
+const cfg = reactive({
+  wProfile: 0.4, wCf: 0.3, wHot: 0.2, wRandom: 0.1,
+  homeSize: 10, cacheMinutes: 30, coldThreshold: 20, lastRecalc: null
+})
 const factors = [
   { key: 'wProfile', label: '画像匹配' },
   { key: 'wCf', label: '协同过滤' },
@@ -233,7 +246,10 @@ async function loadAnimes() {
     pageNum: pageNum.value, pageSize: 10,
     state: stateFilter.value, keyword: kw.value || undefined
   }).catch(() => null)
-  if (res?.data) animes.value = res.data.list || []
+  if (res?.data) {
+    animes.value = res.data.list || []
+    total.value = res.data.total || 0
+  }
 }
 
 async function loadReviews() {
@@ -244,22 +260,37 @@ async function loadReviews() {
 async function loadCfg() {
   const res = await api.getRecConfig().catch(() => null)
   if (res?.data) {
-    cfg.wProfile = Number(res.data.wProfile) || 0.4
-    cfg.wCf = Number(res.data.wCf) || 0.3
-    cfg.wHot = Number(res.data.wHot) || 0.2
-    cfg.wRandom = Number(res.data.wRandom) || 0.1
+    const num = (v, fallback) => (v == null || Number.isNaN(Number(v)) ? fallback : Number(v))
+    cfg.wProfile = num(res.data.wProfile, 0.4)
+    cfg.wCf = num(res.data.wCf, 0.3)
+    cfg.wHot = num(res.data.wHot, 0.2)
+    cfg.wRandom = num(res.data.wRandom, 0.1)
+    cfg.homeSize = num(res.data.homeSize, 10)
+    cfg.cacheMinutes = num(res.data.cacheMinutes, 30)
+    cfg.coldThreshold = num(res.data.coldThreshold, 20)
     cfg.lastRecalc = res.data.lastRecalc
   }
 }
 
+async function checkLinks() {
+  checkingLinks.value = true
+  const res = await api.checkPlatforms().catch(() => null)
+  checkingLinks.value = false
+  if (!res?.data) return
+  ElMessage.success(`巡检完成：发现 ${res.data.invalid ?? res.data.invalidCount ?? 0} 条失效链接，已同步标红`)
+  loadOverview(); loadAnimes()
+}
+
 async function setState(a, state) {
-  await api.changeState(a.id, state).catch(() => null)
+  const res = await api.changeState(a.id, state).catch(() => null)
+  if (!res) return
   ElMessage.success(state === 1 ? '已上架' : '已下架')
   loadAnimes(); loadOverview()
 }
 
 async function passDirect(r) {
-  await api.reviewPass(r.id).catch(() => null)
+  const res = await api.reviewPass(r.id).catch(() => null)
+  if (!res) return
   ElMessage.success('审核通过，已发布上线')
   loadReviews(); loadOverview(); loadAnimes()
 }
@@ -289,18 +320,20 @@ function openEdit(r) {
 async function passEdited() {
   const f = editForm.value
   if (!f.title?.trim()) return ElMessage.warning('番剧名称不能为空')
-  await api.reviewPass(editId, {
+  const res = await api.reviewPass(editId, {
     title: f.title, alias: f.alias, year: f.year || null, region: f.region,
     studio: f.studio, description: f.description, totalScore: f.totalScore || null,
     platformName: f.platformName, platformUrl: f.platformUrl
   }).catch(() => null)
+  if (!res) return
   editVisible.value = false
   ElMessage.success('已按编辑内容上架')
   loadReviews(); loadOverview(); loadAnimes()
 }
 
 async function reject(r) {
-  await api.reviewReject(r.id).catch(() => null)
+  const res = await api.reviewReject(r.id).catch(() => null)
+  if (!res) return
   ElMessage.success('已驳回')
   loadReviews()
 }
@@ -312,20 +345,21 @@ const platformsOfEdit = ref([])
 const newPlatform = ref({ name: '', url: '' })
 
 async function openAnimeEdit(a) {
+  animeEdit.value = {}
+  platformsOfEdit.value = []
   if (a) {
-    // 编辑已有番剧：拉详情预填全字段（含封面与平台链接）
-    const res = await api.animeDetail(a.id).catch(() => null)
+    // 编辑已有番剧：走后端管理端回显，待审核/已下架条目也可编辑
+    const res = await api.adminAnimeDetail(a.id).catch(() => null)
     const d = res?.data
-    if (d) {
-      animeEdit.value = {
-        id: d.id, title: d.title, alias: d.alias || '', year: d.year, region: d.region || '',
-        coverUrl: d.coverUrl || '',
-        airStatus: d.airStatus, state: a.state, episodeCount: d.episodeCount, duration: d.duration || '',
-        studio: d.studio || '', director: d.director || '', voiceActor: d.voiceActor || '',
-        description: d.description || '', totalScore: d.totalScore
-      }
-      platformsOfEdit.value = (d.platforms || []).map(p => ({ ...p, isPaid: p.isPaid, regionLimit: p.regionLimit }))
+    if (!d) return
+    animeEdit.value = {
+      id: d.id, title: d.title, alias: d.alias || '', year: d.year, region: d.region || '',
+      coverUrl: d.coverUrl || '',
+      airStatus: d.airStatus, state: d.state, episodeCount: d.episodeCount, duration: d.duration || '',
+      studio: d.studio || '', director: d.director || '', voiceActor: d.voiceActor || '',
+      description: d.description || '', totalScore: d.totalScore
     }
+    platformsOfEdit.value = (d.platforms || []).map(p => ({ ...p }))
   } else {
     // 新增番剧
     animeEdit.value = { title: '', alias: '', year: null, region: '日本', coverUrl: '', airStatus: 2, state: 0, episodeCount: null, duration: '24min', studio: '', director: '', voiceActor: '', description: '', totalScore: null }
@@ -360,13 +394,14 @@ async function uploadCoverFile(e) {
 async function saveAnimeEdit() {
   const f = animeEdit.value
   if (!f.title?.trim()) return ElMessage.warning('番剧名称不能为空')
-  await api.saveAnime({
+  const res = await api.saveAnime({
     id: f.id, title: f.title, alias: f.alias, year: f.year || null, region: f.region,
     coverUrl: f.coverUrl || '', airStatus: f.airStatus, state: f.state,
     episodeCount: f.episodeCount || null, duration: f.duration,
     studio: f.studio, director: f.director, voiceActor: f.voiceActor,
     description: f.description, totalScore: f.totalScore || null
   }).catch(() => null)
+  if (!res) return
   animeEditVisible.value = false
   ElMessage.success('番剧信息已保存')
   loadAnimes(); loadOverview()
@@ -375,16 +410,23 @@ async function saveAnimeEdit() {
 async function savePlatform(p) {
   if (!p.platformName?.trim()) return ElMessage.warning('平台名称不能为空')
   if (!p.url?.trim() || !/^https?:\/\//.test(p.url)) return ElMessage.warning('链接须以 http(s):// 开头')
-  await api.fixPlatform(p.id, p.url).catch(() => null)
+  if (!p.id) return ElMessage.warning('请先保存番剧信息并添加平台链接')
+  const res = await api.fixPlatform(p.id, p.platformName.trim(), p.url.trim()).catch(() => null)
+  if (!res) return
+  p.linkStatus = 1
   ElMessage.success(`「${p.platformName}」链接已更新并置为有效`)
+  loadAnimes(); loadOverview()
 }
 
 async function addPlatformRow() {
+  if (!animeEdit.value.id) return ElMessage.warning('请先保存番剧信息，再添加观看平台链接')
   const { name, url } = newPlatform.value
   if (!name?.trim()) return ElMessage.warning('请填写平台名称')
   if (!url?.trim() || !/^https?:\/\//.test(url)) return ElMessage.warning('链接须以 http(s):// 开头')
-  await api.addPlatform(animeEdit.value.id, name.trim(), url.trim()).catch(() => null)
-  platformsOfEdit.value.push({ id: null, platformName: name.trim(), url: url.trim(), linkStatus: 1 })
+  const res = await api.addPlatform(animeEdit.value.id, name.trim(), url.trim()).catch(() => null)
+  if (!res) return
+  const fresh = await api.adminAnimeDetail(animeEdit.value.id).catch(() => null)
+  if (fresh?.data) platformsOfEdit.value = (fresh.data.platforms || []).map(p => ({ ...p }))
   newPlatform.value = { name: '', url: '' }
   ElMessage.success('平台链接已添加')
   loadAnimes()
@@ -418,16 +460,20 @@ async function exportExcel() {
 }
 
 async function saveCfg() {
-  await api.saveRecConfig({
-    wProfile: cfg.wProfile, wCf: cfg.wCf, wHot: cfg.wHot, wRandom: cfg.wRandom
+  const res = await api.saveRecConfig({
+    wProfile: cfg.wProfile, wCf: cfg.wCf, wHot: cfg.wHot, wRandom: cfg.wRandom,
+    homeSize: cfg.homeSize, cacheMinutes: cfg.cacheMinutes, coldThreshold: cfg.coldThreshold
   }).catch(() => null)
+  if (!res) return
   ElMessage.success('已保存，自下一次推荐计算任务执行时生效')
+  loadCfg()
 }
 
 async function recalc() {
   try {
     await ElMessageBox.confirm('全量重算约 30 分钟内完成，期间推荐结果将逐步更新，确定执行？', '手动重算确认', { type: 'warning' })
-    await api.recalc().catch(() => null)
+    const res = await api.recalc().catch(() => null)
+    if (!res) return
     ElMessage.success('重算任务已触发')
     loadCfg()
   } catch { }
@@ -501,9 +547,13 @@ onMounted(() => {
 .factor-row input[type=range] { flex: 1; accent-color: var(--primary); }
 .f-val { width: 36px; text-align: right; font-weight: 700; color: var(--primary); }
 .sum-tip { font-size: 12px; color: var(--text-3); margin: 8px 0 14px; }
+.cfg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cfg-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-2); }
+.cfg-grid input { height: 32px; padding: 0 8px; border: 1px solid #e3e6f0; border-radius: var(--radius-ctl); outline: none; }
+.cfg-grid input:focus { border-color: var(--primary); }
 .cfg-ops { display: flex; align-items: center; gap: 12px; }
 .last-recalc { font-size: 12px; color: var(--text-3); }
-@media (max-width: 900px) { .two-col, .overview { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .two-col, .overview { grid-template-columns: 1fr 1fr; } .cfg-grid { grid-template-columns: 1fr; } }
 </style>
 
 <script>

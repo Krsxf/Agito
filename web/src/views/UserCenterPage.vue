@@ -81,7 +81,10 @@ const notifies = ref([])
 const suggestions = ref([])
 
 async function load() {
-  if (!store.isLogin) { router.push('/login'); return }
+  if (!store.isLogin) {
+    router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+    return
+  }
   info.value = store.userInfo
   const [rt, fv, nt, sg] = await Promise.all([
     api.myRatings().catch(() => null),
@@ -96,7 +99,8 @@ async function load() {
 }
 
 async function readAll() {
-  await api.readAll().catch(() => null)
+  const res = await api.readAll().catch(() => null)
+  if (!res) return
   store.fetchUnread()
   ElMessage.success('已全部标记为已读')
   load()

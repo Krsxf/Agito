@@ -12,6 +12,7 @@ import com.agito.anime.mapper.InterestTagMapper;
 import com.agito.anime.mapper.RoleMapper;
 import com.agito.anime.mapper.UserMapper;
 import com.agito.anime.service.AuthService;
+import com.agito.anime.service.LoginAttemptGuard;
 import com.agito.anime.service.SysLogService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +26,6 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 鉴权服务：注册（BCrypt 加密 + 兴趣标签初始画像）/ 登录（密码错误锁定）/ 会话角色绑定。
@@ -40,12 +40,9 @@ public class AuthServiceImpl implements AuthService {
     private final InterestTagMapper interestTagMapper;
     private final JdbcTemplate jdbcTemplate;
     private final SysLogService sysLogService;
+    private final LoginAttemptGuard loginAttemptGuard;
 
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-
-    private final Map<String, Integer> failCount = new ConcurrentHashMap<>();
-    private static final int MAX_FAIL = 5;
-    private static final int LOCK_MINUTES = 30;
 
     @Override
     @Transactional
@@ -89,25 +86,25 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public String login(LoginDTO dto) {
-        String key = dto.getUsername().toLowerCase();
-        Integer fails = failCount.getOrDefault(key, 0);
-        if (fails >= MAX_FAIL) {
-            throw new BizException(ErrorCode.ACCOUNT_LOCKED,
-                    "密码错误次数过多，账号已锁定，请 " + LOCK_MINUTES + " 分钟后再试");
-        }
+        // 先检查是否处于 30 分钟锁定期；到期后 guard 会自动释放。
+        loginAttemptGuard.assertAllowed(dto.getUsername());
 
         User user = userMapper.selectOne(
                 new LambdaQueryWrapper<User>().eq(User::getUsername, dto.getUsername()));
         if (user == null || !encoder.matches(dto.getPassword(), user.getPassword())) {
-            failCount.put(key, fails + 1);
+            int fails = loginAttemptGuard.recordFailure(dto.getUsername());
+            if (fails >= LoginAttemptGuard.MAX_FAIL) {
+                throw new BizException(ErrorCode.ACCOUNT_LOCKED,
+                        "密码错误次数过多，账号已锁定，请 30 分钟后再试");
+            }
             throw new BizException(ErrorCode.LOGIN_FAILED,
-                    "用户名或密码错误（" + (fails + 1) + "/" + MAX_FAIL + "）");
+                    "用户名或密码错误（" + fails + "/" + LoginAttemptGuard.MAX_FAIL + "）");
         }
         if (user.getStatus() != null && user.getStatus() == 0) {
             throw new BizException(ErrorCode.ACCOUNT_LOCKED, "账号已被禁用，请联系管理员");
         }
 
-        failCount.remove(key);
+        loginAttemptGuard.reset(dto.getUsername());
         user.setLastLoginTime(LocalDateTime.now());
         userMapper.updateById(user);
 

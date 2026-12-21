@@ -20,6 +20,8 @@ public class AnimeQueryDTO {
     private Double scoreTo;        // 评分区间上限
     private Integer episodeFrom;    // 集数区间（补番场景）
     private Integer episodeTo;
+    /** 补番候选：为 true 时排除当前登录用户已评分、已看完的作品（未登录时忽略） */
+    private Boolean excludeSeen;
     private Long pageNum = 1L;
     private Long pageSize = 20L;
     /** 排序字段：heat 热度 / score 评分 / year 年份 */

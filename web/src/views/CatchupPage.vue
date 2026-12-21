@@ -24,10 +24,11 @@
         <span v-for="t in topTags" :key="t" class="pill" :class="{ on: query.tag === t }" @click="query.tag = t; load()">{{ t }}</span>
       </div>
       <div class="filter-bar">
-        <span class="filter-label">评分 ≥</span>
-        <span v-for="s in [8, 8.5, 9, 9.5]" :key="s" class="pill" :class="{ on: query.scoreFrom === s }" @click="query.scoreFrom = s; load()">{{ s }}</span>
+        <span class="pill" :class="{ on: !query.scoreFrom }" @click="reset('score')">全部</span>
+        <span v-for="s in [8, 8.5, 9, 9.5]" :key="s" class="pill" :class="{ on: query.scoreFrom === s }" @click="toggleScore(s)">≥{{ s }}</span>
         <span class="filter-label">集数 ≤</span>
-        <span v-for="e in [12, 24, 50, 100]" :key="e" class="pill" :class="{ on: query.episodeTo === e }" @click="query.episodeTo = e; load()">{{ e }}</span>
+        <span class="pill" :class="{ on: !query.episodeTo }" @click="reset('episode')">全部</span>
+        <span v-for="e in [12, 24, 50, 100]" :key="e" class="pill" :class="{ on: query.episodeTo === e }" @click="toggleEpisode(e)">≤{{ e }}</span>
       </div>
       <div class="anime-grid">
         <div v-for="a in candidates" :key="a.id" class="anime-card card" @click="$router.push(`/anime/${a.id}`)">
@@ -94,7 +95,7 @@ const topBoards = ref([])
 const dragIndex = ref(null)
 const topTags = ['热血', '奇幻', '悬疑', '治愈', '恋爱', '科幻']
 
-const query = ref({ yearFrom: null, tag: '', scoreFrom: null, episodeTo: null, pageNum: 1, pageSize: 10, airStatus: 2, sortBy: 'score' })
+const query = ref({ yearFrom: null, tag: '', scoreFrom: 8, episodeTo: null, pageNum: 1, pageSize: 50, airStatus: 2, sortBy: 'score', excludeSeen: true })
 
 const palettes = [['#6C5CE7', '#FD79A8'], ['#74B9FF', '#6C5CE7'], ['#00B894', '#74B9FF'], ['#FDCB6E', '#FD79A8']]
 const coverOf = id => ({ background: `linear-gradient(135deg, ${palettes[(id || 0) % 4][0]}, ${palettes[(id || 0) % 4][1]})` })
@@ -102,7 +103,10 @@ const coverOf = id => ({ background: `linear-gradient(135deg, ${palettes[(id || 
 const nextPending = computed(() => mine.value.find(m => m.status === 1))
 
 async function load() {
-  if (!store.isLogin) { router.push('/login'); return }
+  if (!store.isLogin) {
+    router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+    return
+  }
   const [mc, cl, r3] = await Promise.all([
     api.myCatchup().catch(() => null),
     api.animeList({ ...query.value, tag: query.value.tag || undefined }).catch(() => null),
@@ -113,7 +117,7 @@ async function load() {
     banner.value = mc.data.banner || banner.value
   }
   if (cl?.data) candidates.value = (cl.data.list || []).filter(a => !mine.value.some(m => m.animeId === a.id))
-  if (r3?.data) {
+  if (r3?.data && cl?.data) {
     topBoards.value = [
       { name: '2026 评分 TOP', items: r3.data.list.slice(0, 3).map(a => ({ id: a.id, title: a.title, score: a.score })) },
       { name: '豆瓣 9.0+ 神作', items: r3.data.list.filter(a => a.score >= 9.3).slice(0, 3).map(a => ({ id: a.id, title: a.title, score: a.score })) },
@@ -122,21 +126,33 @@ async function load() {
   }
 }
 
-const reset = k => { if (k === 'year') query.value.yearFrom = null; if (k === 'tag') query.value.tag = ''; load() }
-const setYear = y => { query.value.yearFrom = query.value.yearFrom === y ? null : y; load() }
+const reloadFirstPage = () => { query.value.pageNum = 1; load() }
+const reset = k => {
+  if (k === 'year') query.value.yearFrom = null
+  if (k === 'tag') query.value.tag = ''
+  if (k === 'score') query.value.scoreFrom = null
+  if (k === 'episode') query.value.episodeTo = null
+  reloadFirstPage()
+}
+const setYear = y => { query.value.yearFrom = query.value.yearFrom === y ? null : y; reloadFirstPage() }
+const toggleScore = s => { query.value.scoreFrom = query.value.scoreFrom === s ? null : s; reloadFirstPage() }
+const toggleEpisode = e => { query.value.episodeTo = query.value.episodeTo === e ? null : e; reloadFirstPage() }
 
 async function add(id) {
-  await api.addCatchup(id).catch(() => null)
+  const res = await api.addCatchup(id).catch(() => null)
+  if (!res) return
   ElMessage.success('已加入补番清单')
   load()
 }
 
 async function done(m, dropped) {
   if (dropped) {
-    await api.catchupDone(m.animeId, true)
+    const res = await api.catchupDone(m.animeId, true).catch(() => null)
+    if (!res) return
     ElMessage.info('已标记弃番（不计入进度）')
   } else {
-    await api.catchupDone(m.animeId, false)
+    const res = await api.catchupDone(m.animeId, false).catch(() => null)
+    if (!res) return
     ElMessage.success('补番完成！可以去评分了')
   }
   load()

@@ -8,16 +8,16 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 const props = defineProps({ modelValue: { type: Number, default: 0 } })
 const emit = defineEmits(['update:modelValue', 'rated'])
-const current = ref(props.modelValue)
+const current = computed(() => props.modelValue)
 const hover = ref(0)
 
 function pick(i) {
-  current.value = i
-  emit('update:modelValue', i)
+  // 先通知提交，让父组件在 v-model 更新前保存旧值以支持失败回滚
   emit('rated', i)
+  emit('update:modelValue', i)
 }
 </script>
 

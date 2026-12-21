@@ -12,9 +12,9 @@
     <div class="info">
       <p class="name" :title="anime.title">{{ anime.title }}</p>
       <div class="meta">
-        <span v-if="anime.tag" class="tag-pill">{{ anime.tag }}</span>
-        <span v-if="anime.score" class="score">
-          <span class="score-star">★</span><span class="score-num">{{ anime.score }}</span>
+        <span v-if="tagText" class="tag-pill">{{ tagText }}</span>
+        <span v-if="scoreText" class="score">
+          <span class="score-star">★</span><span class="score-num">{{ scoreText }}</span>
         </span>
       </div>
       <div class="ops">
@@ -34,6 +34,9 @@ const props = defineProps({
   isNew: { type: Boolean, default: false }
 })
 defineEmits(['click', 'jump', 'follow'])
+
+const scoreText = computed(() => props.anime.score ?? props.anime.totalScore ?? '')
+const tagText = computed(() => props.anime.tag || props.anime.tags?.[0] || '')
 
 // 封面：渐变占位（合规边界：不热链外部封面图，coverUrl 为空时本地渐变兜底）
 const palettes = [

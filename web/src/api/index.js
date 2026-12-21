@@ -16,7 +16,7 @@ export const api = {
   // 番剧中心 / 详情 / 搜索
   animeList: params => request.get('/anime/list', { params }),
   animeDetail: id => request.get(`/anime/detail/${id}`),
-  suggest: keyword => request.get('/anime/search', { params: { keyword } }),
+  searchSuggest: keyword => request.get('/anime/search', { params: { keyword } }),
   hotWords: () => request.get('/anime/hot-words'),
 
   // 排行榜
@@ -38,7 +38,7 @@ export const api = {
   reorderCatchup: ids => request.post('/action/catchup/reorder', ids),
   myFavorites: () => request.get('/action/favorites'),
   myRatings: () => request.get('/action/ratings'),
-  suggest: data => request.post('/action/suggest', data),
+  submitSuggest: data => request.post('/action/suggest', data),
   suggestMine: () => request.get('/action/suggest/mine'),
 
   // 提醒
@@ -49,12 +49,17 @@ export const api = {
   // 后台管理
   adminOverview: () => request.get('/admin/overview'),
   adminAnimes: params => request.get('/admin/anime', { params }),
+  adminAnimeDetail: id => request.get(`/admin/anime/${id}`),
   saveAnime: data => request.post('/admin/anime', data),
-  addPlatform: (animeId, platformName, url) => request.post(
-    `/admin/platform?animeId=${animeId}&platformName=${encodeURIComponent(platformName)}&url=${encodeURIComponent(url)}`),
+  addPlatform: (animeId, platformName, url) => request.post('/admin/platform', null, {
+    params: { animeId, platformName, url }
+  }),
   uploadCover: fd => request.post('/admin/upload-cover', fd, { headers: { 'Content-Type': 'multipart/form-data' } }),
   changeState: (id, state) => request.post(`/admin/anime/${id}/state?state=${state}`),
-  fixPlatform: (id, url) => request.post(`/admin/platform/${id}/fix?url=${encodeURIComponent(url)}`),
+  fixPlatform: (id, platformName, url) => request.post(`/admin/platform/${id}/fix`, null, {
+    params: { platformName, url }
+  }),
+  checkPlatforms: () => request.post('/admin/platform/check'),
   reviewList: () => request.get('/admin/review'),
   reviewPass: (id, edited) => request.post(`/admin/review/${id}/pass`, edited || null),
   reviewReject: id => request.post(`/admin/review/${id}/reject`),

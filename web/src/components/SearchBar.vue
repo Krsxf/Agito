@@ -7,15 +7,15 @@
     <div v-if="showPanel && (suggestions.length || hot.length)" class="panel">
       <template v-if="keyword">
         <p class="panel-tip">联想结果</p>
-        <a v-for="(s, i) in suggestions" :key="'s' + i" class="panel-item" @mousedown.prevent="pick(s)">
+        <button type="button" v-for="(s, i) in suggestions" :key="'s' + i" class="panel-item" @mousedown.prevent="pick(s)">
           {{ s.title }}<span class="tag-pill gold" style="margin-left:6px">★{{ s.score }}</span>
-        </a>
+        </button>
       </template>
       <template v-else-if="hot.length">
         <p class="panel-tip">热门搜索</p>
-        <a v-for="(h, i) in hot" :key="'h' + i" class="panel-item hot" @mousedown.prevent="goHot(h)">
+        <button type="button" v-for="(h, i) in hot" :key="'h' + i" class="panel-item hot" @mousedown.prevent="goHot(h)">
           {{ h.title }}
-        </a>
+        </button>
       </template>
     </div>
   </div>
@@ -25,8 +25,8 @@
 import { ref, onMounted } from 'vue'
 import { api } from '../api'
 
-const props = defineProps({ placeholder: { type: String, default: '搜索番剧，支持拼音首字母，如 fls → 芙莉莲' } })
-const emit = defineEmits(['select'])
+const props = defineProps({ placeholder: { type: String, default: '搜索番剧名称、别名、制作公司或声优' } })
+const emit = defineEmits(['select', 'search'])
 
 const keyword = ref('')
 const showPanel = ref(false)
@@ -43,13 +43,8 @@ function onInput() {
   clearTimeout(timer)
   timer = setTimeout(async () => {
     if (!keyword.value.trim()) { suggestions.value = []; return }
-    const res = await api.suggest(keyword.value.trim()).catch(() => null)
+    const res = await api.searchSuggest(keyword.value.trim()).catch(() => null)
     if (res?.data) {
-      suggestions.value = res.data.map(t => {
-        const found = hot.value.find(h => h.title === t)
-        return { title: t, score: found?.score }
-      }).filter(s => !s.score).length ? res.data.map(t => ({ title: t })) : res.data.map(t => ({ title: t }))
-      // 补充分数来自联想详情不可得时留空，仅展示标题
       suggestions.value = res.data.map(t => ({ title: t }))
     }
     showPanel.value = true
@@ -91,7 +86,7 @@ function hideLater() {
 .search-btn:hover { background: #5a4bd1; }
 .panel { position: absolute; top: 42px; left: 0; right: 0; z-index: 50; background: #fff; border-radius: var(--radius-ctl); box-shadow: 0 8px 24px rgba(45,52,54,.12); padding: 8px 4px; }
 .panel-tip { padding: 4px 12px; font-size: 11px; color: var(--text-3); }
-.panel-item { display: flex; align-items: center; padding: 8px 12px; border-radius: var(--radius-ctl); font-size: 13px; cursor: pointer; }
+.panel-item { display: flex; align-items: center; width: 100%; padding: 8px 12px; border: none; border-radius: var(--radius-ctl); background: transparent; color: var(--text-1); text-align: left; font-size: 13px; cursor: pointer; }
 .panel-item:hover { background: var(--primary-bg); }
 </style>
 
