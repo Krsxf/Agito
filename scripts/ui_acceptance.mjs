@@ -1,9 +1,11 @@
-import { chromium } from 'playwright-core'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const requireFromWeb = createRequire(path.join(repo, 'web', 'package.json'))
+const { chromium } = requireFromWeb('playwright-core')
 const base = process.env.AGITO_WEB_URL || 'http://127.0.0.1:5174'
 const shotDir = process.env.AGITO_SHOT_DIR || path.join(repo, 'docs', 'acceptance', 'round1')
 fs.mkdirSync(shotDir, { recursive: true })

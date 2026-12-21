@@ -1,0 +1,17 @@
+user_id,label,behavior_count,cohort
+W01,shounen-1,40,warm
+W02,shounen-2,41,warm
+W03,shounen-3,42,warm
+W04,healing-4,43,warm
+W05,healing-5,44,warm
+W06,healing-6,45,warm
+W07,mystery-7,46,warm
+W08,mystery-8,47,warm
+W09,mystery-9,48,warm
+W10,domestic-10,50,warm
+W11,domestic-11,51,warm
+W12,domestic-12,52,warm
+C01,cold-start-C01,0,cold
+C02,cold-start-C02,0,cold
+C03,cold-start-C03,0,cold
+C04,cold-start-C04,0,cold

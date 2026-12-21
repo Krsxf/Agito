@@ -17,6 +17,10 @@
           <span class="score-star">★</span><span class="score-num">{{ scoreText }}</span>
         </span>
       </div>
+      <p v-if="anime.recommendScore != null" class="rec-line" :title="anime.reason || ''">
+        <span class="rec-score">推荐 {{ Number(anime.recommendScore).toFixed(1) }}</span>
+        <span class="rec-reason">{{ anime.reason }}</span>
+      </p>
       <div class="ops">
         <button class="btn btn-accent btn-mini" @click.stop="$emit('jump', anime.id)">去观看</button>
         <button class="btn btn-ghost btn-mini" @click.stop="$emit('follow', anime.id)">{{ followed ? '已追番' : '+ 追番' }}</button>
@@ -66,6 +70,9 @@ const coverStyle = computed(() => {
 .info { padding: 12px 14px 14px; }
 .name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
 .meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 20px; }
+.rec-line { display: flex; align-items: center; gap: 6px; margin: -2px 0 9px; font-size: 10px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.rec-score { flex-shrink: 0; padding: 1px 6px; border-radius: 8px; background: var(--primary-bg); color: var(--primary); font-weight: 700; }
+.rec-reason { overflow: hidden; text-overflow: ellipsis; }
 .ops { display: flex; gap: 8px; }
 .ops .btn { flex: 1; }
 </style>

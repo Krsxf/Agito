@@ -20,6 +20,10 @@ logs/
 upload/
 *.log
 
+# ---- Python ----
+__pycache__/
+*.pyc
+
 # ---- 系统 ----
 .DS_Store
 Thumbs.db
